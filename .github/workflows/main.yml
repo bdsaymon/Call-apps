@@ -1,0 +1,140 @@
+name: SMFTA AI PRO CI - Build Android APK
+
+on:
+  push:
+    branches: [ main ]
+    tags: [ 'v*' ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-test:
+    name: Test, Lint & Build APKs
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+          cache: 'gradle'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Make Gradle Wrapper executable
+        run: chmod +x gradlew
+
+      - name: Secrets Leak Check (Spec §17)
+        run: |
+          if grep -rnE "(AIza[0-9A-Za-z_-]{30,}|sk-proj-[0-9A-Za-z_-]{20,}|sk-ant-[0-9A-Za-z_-]{20,}|gsk_[0-9A-Za-z]{20,}|ghp_[0-9A-Za-z]{20,})" app/src/main/ ; then
+            echo "ERROR: Potential hardcoded secret detected in app/src/main!"
+            exit 1
+          fi
+          echo "Secrets leak check passed."
+
+      - name: Run Unit Tests
+        run: ./gradlew testDebugUnitTest --no-daemon --stacktrace
+
+      - name: Run Code Quality Checks
+        continue-on-error: true
+        run: ./gradlew ktlintCheck lintDebug --no-daemon
+
+      - name: Build Debug APK
+        run: ./gradlew assembleDebug --no-daemon --stacktrace
+
+      - name: Configure Optional Release Signing
+        id: sign_check
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ] && [ -n "$KEYSTORE_PASSWORD" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEY_PASSWORD" ]; then
+            echo "$KEYSTORE_BASE64" | base64 --decode > app/release-keystore.jks
+            echo "has_keystore=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_keystore=false" >> "$GITHUB_OUTPUT"
+            echo "Notice: Release signing secrets not configured. Building debug-signed/unsigned release fallback so first CI run succeeds."
+          fi
+
+      - name: Build Release APK
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          if [ "${{ steps.sign_check.outputs.has_keystore }}" = "true" ]; then
+            ./gradlew assembleRelease \
+              -Psmfta.releaseKeystore=release-keystore.jks \
+              -Psmfta.releaseStorePassword="$KEYSTORE_PASSWORD" \
+              -Psmfta.releaseKeyAlias="$KEY_ALIAS" \
+              -Psmfta.releaseKeyPassword="$KEY_PASSWORD" \
+              --no-daemon --stacktrace
+          else
+            ./gradlew assembleRelease --no-daemon --stacktrace
+          fi
+
+      - name: Remove decoded keystore if present
+        if: always()
+        run: rm -f app/release-keystore.jks
+
+      - name: Collect APKs for Upload
+        run: |
+          mkdir -p dist-apks
+          for f in app/build/outputs/apk/debug/*.apk; do
+            [ -f "$f" ] && cp "$f" dist-apks/smfta-ai-pro-debug.apk
+          done
+          for f in app/build/outputs/apk/release/*.apk; do
+            [ -f "$f" ] && cp "$f" dist-apks/smfta-ai-pro-release.apk
+          done
+          ls -lh dist-apks/
+          {
+            echo "## SMFTA AI PRO - APK kothay paben"
+            echo ""
+            echo "### Protek push-e (main / PR)"
+            echo "- Actions tab > ei run > Artifacts > smfta-ai-pro-apks (30 din thake)."
+            echo "- smfta-ai-pro-debug.apk - sorasori phone-e install kora jay."
+            echo "- smfta-ai-pro-release.apk - keystore secret na thakle eta unsigned"
+            echo "  (app-release-unsigned.apk) hoy, sorasori install hoy na."
+            echo ""
+            echo "### GitHub Release (shudhu tag dile)"
+            echo "- git tag v5.0.0 && git push origin v5.0.0 dile Releases page-e"
+            echo "  Release toiri hoye APK attach hoy. Tag chara kono Release hoy na."
+            echo "- Soi kora (installable) release pete KEYSTORE_BASE64 / KEYSTORE_PASSWORD /"
+            echo "  KEY_ALIAS / KEY_PASSWORD secrets jog korun - bistarito RELEASE_GUIDE_BN.md-te."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload Downloadable APK Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: smfta-ai-pro-apks
+          path: dist-apks/smfta-ai-pro-*.apk
+          retention-days: 30
+
+      - name: Upload Test Reports (on failure or completion)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-and-lint-reports
+          path: |
+            app/build/reports/tests/
+            app/build/reports/lint-results-debug.html
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Attach APKs to GitHub Release on Tag Push
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist-apks/smfta-ai-pro-*.apk
+          generate_release_notes: true
