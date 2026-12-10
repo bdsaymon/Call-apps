@@ -18,7 +18,7 @@ SMFTA Apps Build contains an Android client, a FastAPI backend, and a GitHub Act
 4. Confirm the repository root contains `android/`, `backend/`, `.github/`, `render.yaml`, and `README.md`.
 5. Commit the files to the default branch.
 
-The Android build workflow expects an Android project in the selected repository's `android/` directory. If you build a different repository, it must use the same layout or its workflow must be adjusted. The supplied Gradle project consumes the `appName`, `packageName`, `versionName`, and `versionCode` Gradle properties passed by the workflow; a different project must implement those properties itself if it wants the overrides to take effect.
+The workflow detects a single Android Gradle root (a directory with `settings.gradle` or `settings.gradle.kts` and an Android manifest). For multiple Android projects, dispatch it manually with the `project_dir` input. The app does not upload local ZIP imports to GitHub: first upload the source to a repository, then select the GitHub project. The supplied Gradle project consumes the `appName`, `packageName`, `versionName`, and `versionCode` Gradle properties; other projects must implement those properties for overrides to take effect.
 
 ## 2. Deploy the backend to Render
 
@@ -57,7 +57,7 @@ You can change the saved URL later under **Settings → Backend REST API URL**. 
 ## 4. GitHub Cloud Build setup
 
 1. In the app, connect GitHub with a Personal Access Token that has the repository and workflow permissions needed to read the repository, create/update the workflow file, dispatch Actions, read run status/artifacts, and cancel runs.
-2. Select a repository and branch. The selected repository must contain this project's Android source under `android/`.
+2. Select the repository and branch containing the Android project source. The workflow will detect its Gradle root when there is exactly one.
 3. Use the app's workflow setup action, then trigger Debug APK, Release APK, or Release AAB.
 4. Monitor build status and logs. Artifacts are not downloadable until the backend verification endpoint accepts them.
 
@@ -84,7 +84,7 @@ Open `android/` in Android Studio, or use the included `gradlew` launcher. The l
 
 The included Render Blueprint uses the Free Web Service plan. Render Free services can sleep when idle, so the first request may be delayed. Their local filesystem is ephemeral: the SQLite database, uploaded project ZIPs, and verified artifacts stored on the service filesystem are **not durable across all redeploys/restarts**. This setup is suitable for initial integration testing only. Before production, migrate the database to a durable managed database and store artifacts in durable object storage, then update the backend storage adapters. Do not treat the current local SQLite/filesystem storage as production-persistent.
 
-The Website-to-APK feature generates and downloads a standalone Gradle project ZIP. Extract/copy its project files into the `android/` directory of a GitHub repository before using the supplied cloud-build workflow. The current project has no live Render deployment, no live GitHub Actions run, and no physical-device verification included in this ZIP. Unit/contract tests are local automated tests only.
+The Website-to-APK feature generates and downloads a standalone Gradle project ZIP. Upload its source to a GitHub repository before using the cloud-build workflow; local imports are not uploaded automatically. GitHub Actions re-downloads APK artifacts and checks their SHA-256 and signature. This does not replace an on-device app download and navigation test. Unit/contract tests use mocks for external GitHub and AI calls.
 
 ## Tests
 
