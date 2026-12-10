@@ -1,0 +1,31 @@
+# Android / Gradle
+.gradle/
+**/build/
+local.properties
+*.iml
+.idea/
+.kotlin/
+
+# Signing material and secrets
+*.jks
+*.keystore
+.env
+.env.*
+!.env.example
+
+# Backend runtime data (never commit user data or generated APKs)
+backend/data/
+*.sqlite
+*.sqlite3
+*.db
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Temporary files
+*.log
+.DS_Store
+Thumbs.db
