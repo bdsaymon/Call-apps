@@ -8,11 +8,13 @@ import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
+private const val DEFAULT_BACKEND_URL = "https://smfta-apps-build-api.onrender.com/"
+
 private val Context.settingsDataStore by preferencesDataStore(name = "smfta_settings")
 
 data class AppSettings(
     val onboardingCompleted: Boolean = false,
-    val backendBaseUrl: String = "",
+    val backendBaseUrl: String = DEFAULT_BACKEND_URL,
     val userEmail: String = "",
     val userDisplayName: String = "",
     val githubUsername: String = "",
@@ -39,7 +41,7 @@ class SettingsDataStore(private val context: Context) {
     val settingsFlow: Flow<AppSettings> = context.settingsDataStore.data.map { p ->
         AppSettings(
             onboardingCompleted = p[ONBOARDING_DONE] ?: false,
-            backendBaseUrl = p[BACKEND_URL] ?: "",
+            backendBaseUrl = p[BACKEND_URL]?.takeIf { it.isNotBlank() } ?: DEFAULT_BACKEND_URL,
             userEmail = p[USER_EMAIL] ?: "",
             userDisplayName = p[USER_NAME] ?: "",
             githubUsername = p[GITHUB_USER] ?: "",

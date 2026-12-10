@@ -173,7 +173,7 @@ def dispatch_workflow(
 
 
 def list_workflow_runs(token: str, owner: str, repo: str, workflow_file: str) -> List[Dict[str, Any]]:
-    url = f"{GITHUB_API_BASE}/repos/{owner}/{repo}/actions/workflows/{workflow_file}/runs?per_page=10"
+    url = f"{GITHUB_API_BASE}/repos/{owner}/{repo}/actions/workflows/{workflow_file}/runs?per_page=100"
     _, data, _ = _request("GET", url, token=token)
     return data.get("workflow_runs", [])
 
@@ -213,6 +213,52 @@ def get_run_jobs_summary(token: str, owner: str, repo: str, run_id: int) -> str:
         for step in job.get("steps", []):
             lines.append(f"  - Step {step.get('number')}: {step.get('name')} -> {step.get('conclusion') or step.get('status')}")
     return redact_secrets("\n".join(lines))
+
+
+class _NoCrossOriginAuthorization(urllib.request.HTTPRedirectHandler):
+    """GitHub log/artifact URLs redirect to storage; don't forward the GitHub token."""
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        target = urllib.parse.urlsplit(newurl)
+        original = urllib.parse.urlsplit(req.full_url)
+        if target.scheme != "https":
+            raise urllib.error.URLError("Refusing an insecure GitHub download redirect")
+        redirected = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if redirected and (target.scheme, target.netloc) != (original.scheme, original.netloc):
+            redirected.remove_header("Authorization")
+        return redirected
+
+
+def get_failed_job_logs(token: str, owner: str, repo: str, run_id: int) -> str:
+    """Fetch a bounded tail of completed failed jobs; live job logs are not exposed by GitHub."""
+    _, data, _ = _request("GET", f"{GITHUB_API_BASE}/repos/{owner}/{repo}/actions/runs/{run_id}/jobs", token=token)
+    opener = urllib.request.build_opener(_NoCrossOriginAuthorization())
+    tails = []
+    for job in data.get("jobs", []):
+        if job.get("conclusion") not in {"failure", "timed_out", "startup_failure"}:
+            continue
+        job_id = int(job["id"])
+        req = urllib.request.Request(
+            f"{GITHUB_API_BASE}/repos/{owner}/{repo}/actions/jobs/{job_id}/logs",
+            headers={"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json", "User-Agent": "SMFTA-Apps-Build/1.0"},
+        )
+        try:
+            with opener.open(req, timeout=30) as resp:
+                tail = bytearray()
+                total = 0
+                while True:
+                    chunk = resp.read(65536)
+                    if not chunk:
+                        break
+                    total += len(chunk)
+                    tail.extend(chunk)
+                    if len(tail) > 131072:
+                        del tail[:-131072]
+                    if total > 20 * 1024 * 1024:
+                        break
+            tails.append("Failed job: " + str(job.get("name", job_id)) + "\n" + bytes(tail).decode("utf-8", "replace"))
+        except (urllib.error.URLError, OSError):
+            tails.append("Failed job logs are unavailable from GitHub; open the Actions run for details.")
+    return redact_secrets("\n".join(tails))
 
 
 def normalize_gh_state(status: Optional[str], conclusion: Optional[str]) -> str:

@@ -243,9 +243,16 @@ fun LiveBuildLogsScreen(vm: MainViewModel, onBack: () -> Unit, onNavigate: (Stri
             }
 
             val steps = bld?.steps.orEmpty()
+            if (ui.errorMessage.isNotBlank()) {
+                item { Text(ui.errorMessage, color = CrimsonError) }
+            }
             if (steps.isNotEmpty()) {
                 item {
                     NeonGlowCard(glowColor = CyanBlue, modifier = Modifier.fillMaxWidth()) {
+                        val completedSteps = steps.count { it.status in setOf("SUCCESS", "FAILURE", "SKIPPED", "CANCELLED") }
+                        Text("Steps completed: $completedSteps / ${steps.size}", fontSize = 12.sp)
+                        LinearProgressIndicator(progress = { completedSteps.toFloat() / steps.size }, modifier = Modifier.fillMaxWidth(), color = CyanBlue)
+                        Spacer(Modifier.height(6.dp))
                         Text("GitHub Actions Steps", style = MaterialTheme.typography.titleMedium)
                         Spacer(Modifier.height(6.dp))
                         steps.forEach { st ->
@@ -323,6 +330,14 @@ fun BuildResultsScreen(vm: MainViewModel, onBack: () -> Unit, onNavigate: (Strin
                             onClick = { vm.verifyActiveBuild() },
                             modifier = Modifier.fillMaxWidth()
                         )
+                    }
+                }
+            }
+
+            if (ui.errorMessage.isNotBlank()) {
+                item {
+                    GlassCard(accentColor = CrimsonError, modifier = Modifier.fillMaxWidth()) {
+                        Text(ui.errorMessage, color = CrimsonError)
                     }
                 }
             }

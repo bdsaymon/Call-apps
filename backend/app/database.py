@@ -662,15 +662,15 @@ class Database:
             return d
 
     def update_artifact_verification(
-        self, artifact_id: str, local_path: str, sha256: str, signing_status: str, verified: bool, size_bytes: int
+        self, artifact_id: str, local_path: str, sha256: str, signing_status: str, verified: bool, size_bytes: int, name: str
     ) -> None:
         with self._connection() as conn:
             conn.execute(
                 """
-                UPDATE artifacts SET local_path = ?, sha256 = ?, signing_status = ?, verified = ?, size_bytes = ?
+                UPDATE artifacts SET local_path = ?, sha256 = ?, signing_status = ?, verified = ?, size_bytes = ?, name = ?
                 WHERE id = ?
                 """,
-                (local_path, sha256, signing_status, int(verified), size_bytes, artifact_id),
+                (local_path, sha256, signing_status, int(verified), size_bytes, name, artifact_id),
             )
 
     def list_artifacts(self, build_id: str, user_id: str) -> List[Dict[str, Any]]:

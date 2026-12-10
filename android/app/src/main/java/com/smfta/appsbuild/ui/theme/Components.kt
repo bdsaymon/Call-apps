@@ -239,8 +239,8 @@ fun SmftaBottomNavBar(
             .fillMaxWidth()
             .background(Color(0xFF0A0C11))
             .border(BorderStroke(1.dp, BorderSubtle))
-            .navigationBarsPadding()
-            .padding(top = 8.dp, bottom = 10.dp)
+            .windowInsetsPadding(WindowInsets.safeDrawing.union(WindowInsets.mandatorySystemGestures).only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom))
+            .padding(top = 8.dp, bottom = 18.dp)
     ) {
         Row(
             modifier = Modifier

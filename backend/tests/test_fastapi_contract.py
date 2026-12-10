@@ -54,7 +54,7 @@ class TestFastApiContract(unittest.TestCase):
         encoded = request.call_args_list[1].kwargs["body"]["content"]
         workflow = base64.b64decode(encoded).decode("utf-8")
         self.assertIn("APP_PACKAGE_NAME", workflow)
-        self.assertIn("working-directory: android", workflow)
+        self.assertIn("Detect Android Gradle root", workflow)
         self.assertIn("Validate release signing secrets", workflow)
 
     def test_android_retrofit_route_contract(self):
@@ -131,6 +131,7 @@ class TestFastApiContract(unittest.TestCase):
             dispatch.assert_called_once()
             self.assertEqual(dispatch.call_args.args[5]["package_name"], "com.example.demo")
             self.assertEqual(dispatch.call_args.args[5]["version_code"], "7")
+            self.assertEqual(dispatch.call_args.args[5]["dispatch_id"], build.json()["build"]["id"])
 
     def test_build_status_and_logs_are_refreshed_from_github(self):
         with patch("app.fastapi_app.github_client.get_authenticated_user", return_value={"login": "test-user", "scopes": "repo,workflow"}), \
@@ -143,7 +144,7 @@ class TestFastApiContract(unittest.TestCase):
         build_id = triggered.json()["build"]["id"]
         created_at = datetime.now(timezone.utc).isoformat()
         with patch("app.fastapi_app.github_client.list_workflow_runs", return_value=[{
-            "id": 98765, "event": "workflow_dispatch", "head_branch": "main", "created_at": created_at
+            "id": 98765, "event": "workflow_dispatch", "head_branch": "main", "created_at": created_at, "display_title": build_id
         }]), patch("app.fastapi_app.github_client.get_workflow_run_details", return_value={
             "workflow_status": "IN_PROGRESS", "workflow_conclusion": "", "job_conclusion": "", "commit_sha": "deadbeef",
             "steps": [{"number": 1, "name": "Checkout", "status": "SUCCESS"}]
@@ -154,6 +155,55 @@ class TestFastApiContract(unittest.TestCase):
         self.assertEqual(status.json()["build"]["github_run_id"], 98765)
         self.assertEqual(status.json()["build"]["status"], "IN_PROGRESS")
         self.assertEqual(logs.json()["logs"], "Checkout: SUCCESS")
+
+    def test_unrelated_dispatch_is_not_attached_to_build(self):
+        with patch("app.fastapi_app.github_client.get_authenticated_user", return_value={"login": "test-user"}), \
+             patch("app.fastapi_app.github_client.dispatch_workflow"):
+            self.client.post("/api/github/connect", headers=self.auth, json={"token": "test-token"})
+            result = self.client.post("/api/builds/trigger", headers=self.auth, json={
+                "github_repo": "owner/repo", "github_branch": "main", "build_type": "debug_apk"
+            })
+        build_id = result.json()["build"]["id"]
+        with patch("app.fastapi_app.github_client.list_workflow_runs", return_value=[{
+            "id": 123, "event": "workflow_dispatch", "head_branch": "main", "display_title": "another-build"
+        }]), patch("app.fastapi_app.github_client.get_workflow_run_details") as details:
+            status = self.client.get(f"/api/builds/{build_id}", headers=self.auth)
+        self.assertEqual(status.json()["build"]["github_run_id"], 0)
+        details.assert_not_called()
+
+    def test_verified_artifact_uses_actual_apk_filename_and_bytes(self):
+        import io
+        import zipfile
+        archive = io.BytesIO()
+        apk_bytes = b"unit-test-apk-bytes"
+        with zipfile.ZipFile(archive, "w") as zf:
+            zf.writestr("outputs/app-debug.apk", apk_bytes)
+        remote = [{"id": 12, "name": "github-artifact-name", "archive_download_url": "https://api.github.com/test", "size_in_bytes": 100}]
+        with patch("app.fastapi_app.github_client.get_authenticated_user", return_value={"login": "test-user"}), \
+             patch("app.fastapi_app.github_client.dispatch_workflow"):
+            self.client.post("/api/github/connect", headers=self.auth, json={"token": "test-token"})
+            result = self.client.post("/api/builds/trigger", headers=self.auth, json={
+                "github_repo": "owner/repo", "github_branch": "main", "build_type": "debug_apk"
+            })
+        build_id = result.json()["build"]["id"]
+        verification = {"verified": True, "verification_status": "VERIFIED", "sha256": "abc", "signing_status": "SIGNED", "reason": "ok"}
+        with patch("app.fastapi_app.github_client.list_workflow_runs", return_value=[{
+            "id": 123, "event": "workflow_dispatch", "head_branch": "main", "display_title": build_id
+        }]), patch("app.fastapi_app.github_client.get_workflow_run_details", return_value={
+            "workflow_status": "SUCCESS", "workflow_conclusion": "success", "job_conclusion": "success", "steps": []
+        }), patch("app.fastapi_app.github_client.get_run_jobs_summary", return_value="ok"), \
+             patch("app.fastapi_app.github_client.list_run_artifacts", return_value=remote), \
+             patch("app.fastapi_app.github_client.download_artifact_bytes", return_value=archive.getvalue()), \
+             patch("app.fastapi_app.artifact_verifier.verify_artifact_bytes", return_value=verification):
+            listing = self.client.get(f"/api/builds/{build_id}/artifacts", headers=self.auth)
+            self.assertEqual(listing.json()["artifacts"][0]["name"], "github-artifact-name")
+            result = self.client.post(f"/api/builds/{build_id}/verify", headers=self.auth)
+        self.assertEqual(result.status_code, 200, result.text)
+        artifact = result.json()["artifact"]
+        self.assertEqual(artifact["name"], "app-debug.apk")
+        self.assertEqual(self.client.get(artifact["download_url"], headers=self.auth).content, apk_bytes)
+        listing = self.client.get(f"/api/builds/{build_id}/artifacts", headers=self.auth)
+        self.assertEqual(listing.json()["artifacts"][0]["name"], "app-debug.apk")
 
     def test_ai_patch_replaces_one_exact_snippet_without_truncating_file(self):
         with patch("app.fastapi_app.github_client.get_authenticated_user", return_value={"login": "test-user", "scopes": "repo,workflow"}), \

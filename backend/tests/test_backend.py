@@ -272,3 +272,21 @@ class TestVerificationAndStates(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+class TestGitHubRedirectSecurity(unittest.TestCase):
+    def test_cross_origin_redirect_drops_authorization(self):
+        from app.github_client import _NoCrossOriginAuthorization
+        from urllib.request import Request
+        req = Request("https://api.github.com/logs", headers={"Authorization": "Bearer test-secret"})
+        redirected = _NoCrossOriginAuthorization().redirect_request(
+            req, None, 302, "Found", {}, "https://storage.example.test/logs"
+        )
+        self.assertIsNone(redirected.get_header("Authorization"))
+
+    def test_http_redirect_is_rejected(self):
+        from app.github_client import _NoCrossOriginAuthorization
+        from urllib.request import Request
+        with self.assertRaises(urllib.error.URLError):
+            _NoCrossOriginAuthorization().redirect_request(
+                Request("https://api.github.com/logs"), None, 302, "Found", {}, "http://storage.example.test/logs"
+            )
