@@ -173,7 +173,7 @@ def dispatch_workflow(
 
 
 def list_workflow_runs(token: str, owner: str, repo: str, workflow_file: str) -> List[Dict[str, Any]]:
-    url = f"{GITHUB_API_BASE}/repos/{owner}/{repo}/actions/workflows/{workflow_file}/runs?per_page=10"
+    url = f"{GITHUB_API_BASE}/repos/{owner}/{repo}/actions/workflows/{workflow_file}/runs?per_page=100"
     _, data, _ = _request("GET", url, token=token)
     return data.get("workflow_runs", [])
 

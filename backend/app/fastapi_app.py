@@ -299,19 +299,15 @@ def create_fastapi_app() -> FastAPI:
         try:
             if not run_id:
                 runs = github_client.list_workflow_runs(token, owner, repo, "smfta-android-build.yml")
-                started = int(build.get("started_at") or 0) - 90
-                candidates = [r for r in runs if r.get("event") == "workflow_dispatch" and r.get("head_branch") == build.get("github_branch")]
-                for run in candidates:
-                    try:
-                        from datetime import datetime
-                        created = int(datetime.fromisoformat(run.get("created_at", "").replace("Z", "+00:00")).timestamp())
-                    except Exception:
-                        created = 0
-                    if created >= started:
-                        run_id = int(run["id"])
-                        ctx.db.update_build_job(build["id"], github_run_id=run_id)
-                        build["github_run_id"] = run_id
-                        break
+                # Never associate a build by time or branch alone: concurrent dispatches
+                # may otherwise expose another build's APK to this user.
+                candidates = [r for r in runs if r.get("event") == "workflow_dispatch"
+                              and r.get("head_branch") == build.get("github_branch")
+                              and r.get("display_title") == build["id"]]
+                if len(candidates) == 1:
+                    run_id = int(candidates[0]["id"])
+                    ctx.db.update_build_job(build["id"], github_run_id=run_id)
+                    build["github_run_id"] = run_id
             if run_id:
                 details = github_client.get_workflow_run_details(token, owner, repo, run_id)
                 status = details.get("workflow_status", "UNKNOWN")
@@ -389,17 +385,18 @@ def create_fastapi_app() -> FastAPI:
             raise HTTPException(status_code=400, detail="build_type must be debug_apk, release_apk, or release_aab.")
         owner, repo = split_repo(body.github_repo)
         token = github_token_for(user["id"])
-        inputs = {"build_type": body.build_type, "app_name": body.app_name or "", "package_name": body.package_name or "", "version_name": body.version_name or "", "version_code": str(body.version_code or "")}
-        try:
-            github_client.dispatch_workflow(token, owner, repo, "smfta-android-build.yml", body.github_branch, inputs)
-        except github_client.GitHubApiError as exc:
-            raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
         job = ctx.db.create_build_job(
             user_id=user["id"], project_id=body.project_id, project_name=body.project_name,
             build_type=body.build_type, github_repo=body.github_repo, github_branch=body.github_branch,
             github_run_id=0, status="QUEUED", package_name=body.package_name,
             version_name=body.version_name, version_code=body.version_code
         )
+        inputs = {"dispatch_id": job["id"], "build_type": body.build_type, "app_name": body.app_name or "", "package_name": body.package_name or "", "version_name": body.version_name or "", "version_code": str(body.version_code or "")}
+        try:
+            github_client.dispatch_workflow(token, owner, repo, "smfta-android-build.yml", body.github_branch, inputs)
+        except github_client.GitHubApiError as exc:
+            ctx.db.update_build_job(job["id"], status="FAILURE", completed_at=int(time.time()))
+            raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
         return {"build": {**job, "logs": "", "error_summary": "", "steps": []}}
 
     @app.get("/api/builds")
@@ -508,8 +505,8 @@ def create_fastapi_app() -> FastAPI:
                     verification.get("signing_status", "UNVERIFIED"), bool(verification.get("verified"))
                 )
             else:
-                ctx.db.update_artifact_verification(artifact["id"], local_path, verification.get("sha256", ""), verification.get("signing_status", "UNVERIFIED"), bool(verification.get("verified")), len(raw))
-                artifact.update({"download_url": f"/api/artifacts/{artifact['id']}/download" if verification["verified"] else "", "sha256": verification.get("sha256", ""), "signing_status": verification.get("signing_status", "UNVERIFIED"), "verified": bool(verification.get("verified")), "size_bytes": len(raw)})
+                ctx.db.update_artifact_verification(artifact["id"], local_path, verification.get("sha256", ""), verification.get("signing_status", "UNVERIFIED"), bool(verification.get("verified")), len(raw), name)
+                artifact.update({"name": name, "download_url": f"/api/artifacts/{artifact['id']}/download" if verification["verified"] else "", "sha256": verification.get("sha256", ""), "signing_status": verification.get("signing_status", "UNVERIFIED"), "verified": bool(verification.get("verified")), "size_bytes": len(raw)})
             ctx.db.update_build_job(build_id, verification_status=verification["verification_status"], verification_details=verification)
             return {"verification": verification, "artifact": artifact}
         except HTTPException:

@@ -328,7 +328,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setupWorkflowAndTriggerBuild(onTriggered: () -> Unit) {
         viewModelScope.launch {
-            val repo = _ui.value.selectedRepo?.full_name ?: _ui.value.selectedProject?.githubRepo.orEmpty()
+            val project = _ui.value.selectedProject
+            if (project != null && project.sourceType != "github") {
+                _ui.update { it.copy(errorMessage = "Local imports are not uploaded automatically. Upload the project source to GitHub, then import that GitHub repository before building.") }
+                return@launch
+            }
+            val repo = _ui.value.selectedRepo?.full_name ?: project?.githubRepo.orEmpty()
             val branch = _ui.value.selectedBranch
             if (repo.isBlank()) {
                 _ui.update { it.copy(errorMessage = "Select a GitHub repository first.") }
@@ -377,10 +382,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun refreshActiveBuild() {
+        viewModelScope.launch { refreshActiveBuildNow() }
+    }
+
+    private suspend fun refreshActiveBuildNow() {
         val buildId = _ui.value.activeBuild?.id ?: return
-        viewModelScope.launch {
             runCatching {
-                val b = bearer() ?: return@launch
+                val b = bearer() ?: error("Sign in required.")
                 withContext(Dispatchers.IO) {
                     val bld = api().getBuild(b, buildId).build
                     val logs = api().getBuildLogs(b, buildId).logs
@@ -402,8 +410,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     )
                 }
                 _ui.update { it.copy(activeBuild = bld, activeBuildLogs = logs, activeArtifacts = arts) }
+            }.onFailure { err ->
+                _ui.update { it.copy(errorMessage = err.message ?: "Failed to refresh build.") }
             }
-        }
     }
 
     fun cancelActiveBuild() {
@@ -581,9 +590,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         pollingJob?.cancel()
         pollingJob = viewModelScope.launch {
             while (true) {
-                refreshActiveBuild()
+                refreshActiveBuildNow()
                 val st = _ui.value.activeBuild?.status ?: break
-                if (st in setOf("SUCCESS", "FAILURE", "CANCELLED")) break
+                if (st in setOf("SUCCESS", "FAILURE", "CANCELLED", "SKIPPED")) break
                 delay(5000)
             }
         }

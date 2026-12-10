@@ -327,6 +327,14 @@ fun BuildResultsScreen(vm: MainViewModel, onBack: () -> Unit, onNavigate: (Strin
                 }
             }
 
+            if (ui.errorMessage.isNotBlank()) {
+                item {
+                    GlassCard(accentColor = CrimsonError, modifier = Modifier.fillMaxWidth()) {
+                        Text(ui.errorMessage, color = CrimsonError)
+                    }
+                }
+            }
+
             if (isVerified) {
                 items(ui.activeArtifacts.filter { it.verified }) { art ->
                     NeonGlowCard(glowColor = NeonOrange, modifier = Modifier.fillMaxWidth()) {
