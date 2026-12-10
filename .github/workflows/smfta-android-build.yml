@@ -193,3 +193,43 @@ jobs:
             ${{ env.GRADLE_ROOT }}/**/build/outputs/bundle/**/*.aab
           if-no-files-found: error
           retention-days: 14
+
+      - name: Download uploaded APK artifact for verification
+        if: ${{ inputs.build_type != 'release_aab' }}
+        uses: actions/download-artifact@v4
+        with:
+          name: smfta-${{ inputs.build_type }}-${{ github.run_number }}
+          path: ${{ runner.temp }}/smfta-downloaded-artifact
+
+      - name: Verify downloaded APK artifact
+        if: ${{ inputs.build_type != 'release_aab' }}
+        env:
+          DOWNLOADED_ARTIFACT: ${{ runner.temp }}/smfta-downloaded-artifact
+        run: |
+          python3 - <<'PYVERIFY'
+          import hashlib
+          import os
+          from pathlib import Path
+          import subprocess
+
+          root = Path(os.environ["GRADLE_ROOT"])
+          outputs = [p for p in root.rglob("*.apk") if "build/outputs/apk/" in p.as_posix()]
+          downloaded = list(Path(os.environ["DOWNLOADED_ARTIFACT"]).rglob("*.apk"))
+          if not outputs or not downloaded:
+              raise SystemExit("Missing built or downloaded APK.")
+          def sha(path):
+              h = hashlib.sha256()
+              with path.open("rb") as src:
+                  for block in iter(lambda: src.read(1024 * 1024), b""):
+                      h.update(block)
+              return h.hexdigest()
+          expected = {sha(p) for p in outputs}
+          signer = Path(os.environ["ANDROID_HOME"]) / "build-tools/35.0.0/apksigner"
+          for apk in downloaded:
+              digest = sha(apk)
+              if digest not in expected:
+                  raise SystemExit("Downloaded APK checksum does not match any build output.")
+              subprocess.run([str(signer), "verify", "--verbose", str(apk)], check=True)
+              safe_name = apk.name.replace("%", "_").replace("\n", "_").replace("\r", "_")
+              print(f"::notice::Verified downloaded APK {safe_name}; size={apk.stat().st_size}; SHA-256={digest}")
+          PYVERIFY
