@@ -313,6 +313,13 @@ def create_fastapi_app() -> FastAPI:
                 status = details.get("workflow_status", "UNKNOWN")
                 completed = int(time.time()) if status in {"SUCCESS", "FAILURE", "CANCELLED", "SKIPPED"} else 0
                 logs = github_client.get_run_jobs_summary(token, owner, repo, run_id)
+                if status == "FAILURE":
+                    try:
+                        failure_logs = github_client.get_failed_job_logs(token, owner, repo, run_id)
+                        if failure_logs:
+                            logs += "\n\n" + failure_logs
+                    except github_client.GitHubApiError:
+                        logs += "\nFailed job logs are unavailable from GitHub."
                 ctx.db.update_build_job(
                     build["id"], status=status, github_run_id=run_id,
                     commit_sha=details.get("commit_sha", ""), steps=details.get("steps", []),

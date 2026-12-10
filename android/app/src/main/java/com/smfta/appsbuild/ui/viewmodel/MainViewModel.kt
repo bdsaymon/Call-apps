@@ -373,7 +373,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         status = job.status
                     )
                 )
-                _ui.update { it.copy(isBusy = false, activeBuild = job, statusMessage = "GitHub Actions build triggered.") }
+                _ui.update { it.copy(isBusy = false, activeBuild = job, activeBuildLogs = "", activeArtifacts = emptyList(), verificationResult = null, downloadedApkFile = null, downloadProgress = 0f, statusMessage = "GitHub Actions build triggered.") }
                 onTriggered()
             }.onFailure { err ->
                 _ui.update { it.copy(isBusy = false, errorMessage = err.message ?: "Failed to trigger build.") }
@@ -592,7 +592,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             while (true) {
                 refreshActiveBuildNow()
                 val st = _ui.value.activeBuild?.status ?: break
-                if (st in setOf("SUCCESS", "FAILURE", "CANCELLED", "SKIPPED")) break
+                if (st == "SUCCESS") {
+                    if (_ui.value.verificationResult == null && !_ui.value.isBusy) verifyActiveBuild()
+                    break
+                }
+                if (st in setOf("FAILURE", "CANCELLED", "SKIPPED")) break
                 delay(5000)
             }
         }
