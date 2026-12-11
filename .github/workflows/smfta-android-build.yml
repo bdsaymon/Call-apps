@@ -147,18 +147,7 @@ jobs:
           APP_VERSION_CODE: ${{ inputs.version_code }}
         run: |
           if [ -f ./gradlew ]; then chmod +x ./gradlew; GRADLE=./gradlew; else GRADLE=gradle; fi
-          if ! "$GRADLE" assembleDebug --no-daemon -PappName="$APP_NAME" -PpackageName="$APP_PACKAGE_NAME" -PversionName="$APP_VERSION_NAME" -PversionCode="$APP_VERSION_CODE" 2>&1 | tee "$RUNNER_TEMP/smfta-gradle-debug.log"; then
-            python3 - <<'PYERROR'
-          import os
-          from pathlib import Path
-          log = (Path(os.environ["RUNNER_TEMP"]) / "smfta-gradle-debug.log").read_text(errors="replace")
-          lines = [line for line in log.splitlines() if line.startswith("e: ") or "What went wrong" in line or "Compilation error" in line]
-          message = "\n".join(lines[-20:]) or "Gradle debug build failed; see the job log."
-          message = message.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
-          print("::error::" + message[:8000])
-          PYERROR
-            exit 1
-          fi
+          "$GRADLE" assembleDebug --no-daemon -PappName="$APP_NAME" -PpackageName="$APP_PACKAGE_NAME" -PversionName="$APP_VERSION_NAME" -PversionCode="$APP_VERSION_CODE"
 
       - name: Build Release APK
         working-directory: ${{ env.GRADLE_ROOT }}
