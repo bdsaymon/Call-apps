@@ -38,3 +38,25 @@ Base URL: `http://127.0.0.1:8000` (or your HTTPS deployment URL)
 - `GET /api/ai/config` — Returns configured provider/model (never returns `api_key`).
 - `POST /api/ai/test` — Tests live AI provider connectivity.
 - `POST /api/ai/analyze` — `{ build_logs, source_files }` -> `{ diagnosis, root_cause, suggested_fixes }`
+
+## AI provider quick setup
+
+In **AI Fixer → AI Provider Settings**, select Gemini, Groq, OpenAI, Anthropic,
+DeepSeek, Mistral or OpenRouter, paste that provider's API key, then choose
+**Save & Test Connection**. The endpoint and default model are selected for you;
+**Advanced settings** lets you change the model or endpoint. Custom providers
+must provide an HTTPS OpenAI-compatible endpoint and model. Testing makes a real
+provider request and may use quota or incur charges. A failed test leaves the
+previous configuration unchanged. Model availability, region, billing and API
+key permissions depend on each provider; a saved preset cannot guarantee access.
+
+AI calls go through the existing backend. Keys are encrypted in its database and
+are not returned in API responses. Use HTTPS and keep `SMFTA_MASTER_SECRET`
+stable. On Render's ephemeral filesystem, stored configuration may be lost after
+restart or redeployment unless persistent storage is configured.
+
+For API clients, `POST /api/ai/test` and `POST /api/ai/config` accept e.g.
+`{"provider":"groq","api_key":"YOUR_KEY"}` and fill the preset model and
+endpoint when omitted. Test first, then save; `POST /api/ai/analyze` uses the
+saved active provider. Never commit a real key or include it in a URL. A test
+with an empty key uses the saved provider and endpoint, not caller overrides.

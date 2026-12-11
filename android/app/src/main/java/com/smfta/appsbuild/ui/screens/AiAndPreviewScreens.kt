@@ -4,6 +4,7 @@ import android.webkit.WebView
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
@@ -213,6 +214,17 @@ fun AiFixerScreen(vm: MainViewModel, onBack: () -> Unit, onNavigate: (String) ->
     }
 }
 
+private val aiProviderPresets = listOf(
+    "gemini" to "gemini-2.5-flash",
+    "groq" to "llama-3.3-70b-versatile",
+    "openai" to "gpt-4o-mini",
+    "anthropic" to "claude-haiku-4-5-20251001",
+    "deepseek" to "deepseek-chat",
+    "mistral" to "mistral-small-latest",
+    "openrouter" to "openai/gpt-4o-mini",
+    "custom" to ""
+)
+
 @Composable
 fun AiProviderSettingsScreen(vm: MainViewModel, onBack: () -> Unit) {
     val settings by vm.settings.collectAsState()
@@ -221,31 +233,51 @@ fun AiProviderSettingsScreen(vm: MainViewModel, onBack: () -> Unit) {
     var endpoint by remember(settings.aiEndpointUrl) { mutableStateOf(settings.aiEndpointUrl) }
     var model by remember(settings.aiModelName) { mutableStateOf(settings.aiModelName) }
     var apiKey by remember { mutableStateOf("") }
+    var showAdvanced by remember { mutableStateOf(false) }
 
     Column(modifier = Modifier.fillMaxSize().background(GraphiteBlack)) {
-        SmftaTopBar("AI Provider Settings", "Multi-Provider Proxy Config", onBack = onBack)
+        SmftaTopBar("AI Provider Settings", "Select provider • add API key", onBack = onBack)
         LazyColumn(modifier = Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             item {
                 GlassCard(accentColor = ElectricPurple, modifier = Modifier.fillMaxWidth()) {
                     Text("Provider", style = MaterialTheme.typography.titleMedium)
                     Spacer(Modifier.height(6.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        listOf("gemini", "openai", "anthropic", "custom").forEach { p ->
-                            FilterChip(selected = provider == p, onClick = { provider = p }, label = { Text(p) })
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(aiProviderPresets) { (name, defaultModel) ->
+                            FilterChip(
+                                selected = provider == name,
+                                onClick = {
+                                    provider = name
+                                    endpoint = ""
+                                    model = defaultModel
+                                    apiKey = ""
+                                    showAdvanced = name == "custom"
+                                    vm.clearAiMessages()
+                                },
+                                label = { Text(name.replaceFirstChar { it.uppercase() }) }
+                            )
                         }
                     }
                     Spacer(Modifier.height(10.dp))
-                    OutlinedTextField(value = endpoint, onValueChange = { endpoint = it }, label = { Text("Custom Endpoint URL (optional)") }, modifier = Modifier.fillMaxWidth())
-                    Spacer(Modifier.height(10.dp))
-                    OutlinedTextField(value = model, onValueChange = { model = it }, label = { Text("Model Name") }, modifier = Modifier.fillMaxWidth())
+                    Text(if (provider == "custom") "Enter an OpenAI-compatible HTTPS endpoint and model." else "Default model: $model", fontSize = 12.sp, color = TextSecondary)
                     Spacer(Modifier.height(10.dp))
                     OutlinedTextField(
                         value = apiKey,
                         onValueChange = { apiKey = it },
-                        label = { Text("API Key (encrypted via Keystore)") },
+                        label = { Text("API Key") },
                         visualTransformation = PasswordVisualTransformation(),
+                        singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
+                    Text("Your key is sent to your backend and stored encrypted there. Provider usage may incur charges.", fontSize = 11.sp, color = TextSecondary)
+                    TextButton(onClick = { showAdvanced = !showAdvanced }) {
+                        Text(if (showAdvanced) "Hide advanced settings" else "Advanced settings")
+                    }
+                    if (showAdvanced || provider == "custom") {
+                        OutlinedTextField(value = endpoint, onValueChange = { endpoint = it }, label = { Text("HTTPS Endpoint URL (optional for presets)") }, modifier = Modifier.fillMaxWidth())
+                        Spacer(Modifier.height(10.dp))
+                        OutlinedTextField(value = model, onValueChange = { model = it }, label = { Text("Model Name") }, modifier = Modifier.fillMaxWidth())
+                    }
                     if (ui.aiTestMessage.isNotBlank()) {
                         Spacer(Modifier.height(8.dp))
                         Text(ui.aiTestMessage, color = EmeraldGreen, fontSize = 12.sp)
@@ -257,10 +289,10 @@ fun AiProviderSettingsScreen(vm: MainViewModel, onBack: () -> Unit) {
                     Spacer(Modifier.height(12.dp))
                     GradientButton(
                         text = if (ui.isBusy) "Testing..." else "Save & Test Connection",
-                        enabled = !ui.isBusy && apiKey.isNotBlank() && model.isNotBlank(),
+                        enabled = !ui.isBusy && apiKey.isNotBlank() && model.isNotBlank() && (provider != "custom" || endpoint.isNotBlank()),
                         accentStart = ElectricPurple,
                         accentEnd = NeonOrange,
-                        onClick = { vm.saveAndTestAi(provider, endpoint, model, apiKey) },
+                        onClick = { vm.saveAndTestAi(provider, endpoint, model, apiKey.trim()) { apiKey = "" } },
                         modifier = Modifier.fillMaxWidth()
                     )
                 }

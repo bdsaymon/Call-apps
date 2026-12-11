@@ -428,17 +428,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun saveAndTestAi(provider: String, endpoint: String, model: String, apiKey: String) {
+    fun clearAiMessages() {
+        _ui.update { it.copy(errorMessage = "", aiTestMessage = "") }
+    }
+
+    fun saveAndTestAi(provider: String, endpoint: String, model: String, apiKey: String, onSaved: () -> Unit = {}) {
         viewModelScope.launch {
             _ui.update { it.copy(isBusy = true, errorMessage = "", aiTestMessage = "") }
             runCatching {
                 val b = bearer() ?: error("Sign in required.")
                 withContext(Dispatchers.IO) {
                     val req = AiConfigRequest(provider, endpoint, model, apiKey)
+                    // Never replace a working configuration until the new key succeeds.
+                    val result = api().testAiConnection(b, req)
                     api().saveAiConfig(b, req)
-                    tokenStore.saveSecret(SecureTokenStore.KEY_AI_API_KEY, apiKey)
                     settingsStore.setAiSettings(provider, endpoint, model)
-                    api().testAiConnection(b, req)
+                    result
                 }
             }.onSuccess { res ->
                 _ui.update {
@@ -447,8 +452,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         aiTestMessage = "Connected (${res.provider} / ${res.model_name}): ${res.sample_reply}"
                     )
                 }
+                onSaved()
             }.onFailure { err ->
-                _ui.update { it.copy(isBusy = false, errorMessage = err.message ?: "AI test failed.") }
+                val detail = if (err is retrofit2.HttpException) {
+                    runCatching {
+                        org.json.JSONObject(err.response()?.errorBody()?.string().orEmpty()).optString("detail")
+                    }.getOrNull().orEmpty()
+                } else ""
+                _ui.update { it.copy(isBusy = false, errorMessage = detail.ifBlank { err.message ?: "AI test failed." }) }
             }
         }
     }
