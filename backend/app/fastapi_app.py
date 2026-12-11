@@ -54,7 +54,7 @@ class TriggerBuildPayload(BaseModel):
 class AiConfigPayload(BaseModel):
     provider: str = "gemini"
     endpoint_url: str = ""
-    model_name: str = "gemini-2.5-flash"
+    model_name: str = ""
     api_key: str = ""
 
 
@@ -544,21 +544,29 @@ def create_fastapi_app() -> FastAPI:
 
     @app.post("/api/ai/config")
     def save_ai_config(body: AiConfigPayload, user: Dict[str, Any] = Depends(current_user)) -> Dict[str, Any]:
-        if not body.model_name.strip() or not body.api_key.strip():
-            raise HTTPException(status_code=400, detail="model_name and api_key are required.")
-        ctx.db.save_ai_config(user["id"], body.provider.lower(), body.endpoint_url.strip(), body.model_name.strip(), ctx.cipher.encrypt(body.api_key.strip()))
-        return {"configured": True, "provider": body.provider, "model_name": body.model_name}
+        if not body.api_key.strip():
+            raise HTTPException(status_code=400, detail="api_key is required.")
+        try:
+            provider, endpoint, model = ai_proxy.resolve_configuration(body.provider, body.endpoint_url, body.model_name)
+        except ai_proxy.AIProviderError as exc:
+            raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+        ctx.db.save_ai_config(user["id"], provider, endpoint, model, ctx.cipher.encrypt(body.api_key.strip()))
+        return {"configured": True, "provider": provider, "model_name": model}
 
     @app.post("/api/ai/test")
     def test_ai(body: AiConfigPayload, user: Dict[str, Any] = Depends(current_user)) -> Dict[str, Any]:
-        cfg = ctx.db.get_ai_config(user["id"])
-        provider = body.provider or (cfg["provider"] if cfg else "")
-        endpoint = body.endpoint_url or (cfg["endpoint_url"] if cfg else "")
-        model = body.model_name or (cfg["model_name"] if cfg else "")
         key = body.api_key.strip()
-        if not key and cfg:
+        if key:
+            # A new key must never inherit an endpoint from a different saved provider.
+            provider, endpoint, model = body.provider, body.endpoint_url, body.model_name
+        else:
+            cfg = ctx.db.get_ai_config(user["id"])
+            if not cfg:
+                raise HTTPException(status_code=400, detail="API key is required.")
+            provider, endpoint, model = cfg["provider"], cfg["endpoint_url"], cfg["model_name"]
             key = ctx.cipher.decrypt(cfg["encrypted_api_key"])
         try:
+            provider, endpoint, model = ai_proxy.resolve_configuration(provider, endpoint, model)
             result = ai_proxy.test_connection(provider, endpoint, model, key)
             return {"connected": True, "provider": result.get("provider", provider), "model_name": result.get("model", model), "sample_reply": result.get("sample_reply", "")}
         except ai_proxy.AIProviderError as exc:

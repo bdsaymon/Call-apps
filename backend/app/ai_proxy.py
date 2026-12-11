@@ -3,6 +3,7 @@
 import json
 import urllib.error
 import urllib.request
+import urllib.parse
 from typing import Any, Dict, List
 
 from .security import redact_secrets
@@ -14,11 +15,40 @@ class AIProviderError(Exception):
         self.status_code = status_code
 
 
-DEFAULT_ENDPOINTS = {
-    "gemini": "https://generativelanguage.googleapis.com/v1beta",
-    "openai": "https://api.openai.com/v1",
-    "anthropic": "https://api.anthropic.com/v1",
+# Provider defaults are deliberately server-side too: API clients can send just
+# provider and API key. Models can be overridden as providers retire versions.
+PROVIDER_DEFAULTS = {
+    "gemini": ("https://generativelanguage.googleapis.com/v1beta", "gemini-2.5-flash"),
+    "groq": ("https://api.groq.com/openai/v1", "llama-3.3-70b-versatile"),
+    "openai": ("https://api.openai.com/v1", "gpt-4o-mini"),
+    "anthropic": ("https://api.anthropic.com/v1", "claude-haiku-4-5-20251001"),
+    "deepseek": ("https://api.deepseek.com/v1", "deepseek-chat"),
+    "mistral": ("https://api.mistral.ai/v1", "mistral-small-latest"),
+    "openrouter": ("https://openrouter.ai/api/v1", "openai/gpt-4o-mini"),
 }
+DEFAULT_ENDPOINTS = {name: config[0] for name, config in PROVIDER_DEFAULTS.items()}
+
+
+def resolve_configuration(provider: str, endpoint_url: str, model_name: str):
+    prov = provider.strip().lower()
+    if prov not in PROVIDER_DEFAULTS and prov != "custom":
+        raise AIProviderError(400, "Unsupported AI provider.")
+    default_endpoint, default_model = PROVIDER_DEFAULTS.get(prov, ("", ""))
+    base = (endpoint_url.strip() or default_endpoint).rstrip("/")
+    model = model_name.strip() or default_model
+    parsed = urllib.parse.urlsplit(base)
+    if (parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password
+            or parsed.query or parsed.fragment):
+        raise AIProviderError(400, "A valid HTTPS endpoint URL without credentials or query parameters is required.")
+    if not model:
+        raise AIProviderError(400, "Model name is required for a custom provider.")
+    return prov, base, model
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        # Provider redirects must never carry a key to an unexpected destination.
+        raise AIProviderError(502, "AI provider redirected the request; check the endpoint URL.")
 
 
 def _post_json(url: str, headers: Dict[str, str], payload: Dict[str, Any]) -> Dict[str, Any]:
@@ -29,10 +59,17 @@ def _post_json(url: str, headers: Dict[str, str], payload: Dict[str, Any]) -> Di
         method="POST",
     )
     try:
-        with urllib.request.urlopen(req, timeout=45) as resp:
+        with urllib.request.build_opener(_NoRedirect()).open(req, timeout=45) as resp:
             return json.loads(resp.read().decode("utf-8"))
     except urllib.error.HTTPError as exc:
-        body = redact_secrets(exc.read().decode("utf-8", errors="replace"))
+        body = exc.read(4096).decode("utf-8", errors="replace")
+        # Providers may echo credentials even when a key does not match known patterns.
+        for name, value in headers.items():
+            if name.lower() in {"authorization", "x-api-key", "x-goog-api-key"}:
+                body = body.replace(value, "[REDACTED]")
+                if value.lower().startswith("bearer "):
+                    body = body.replace(value[7:], "[REDACTED]")
+        body = redact_secrets(body)
         if exc.code == 429:
             raise AIProviderError(429, "AI provider rate limit exceeded. Please wait and retry.") from exc
         raise AIProviderError(exc.code, f"AI provider error ({exc.code}): {body}") from exc
@@ -41,16 +78,13 @@ def _post_json(url: str, headers: Dict[str, str], payload: Dict[str, Any]) -> Di
 
 
 def _call_provider(provider: str, endpoint_url: str, model_name: str, api_key: str, prompt: str) -> str:
-    prov = provider.lower().strip()
-    base = (endpoint_url or DEFAULT_ENDPOINTS.get(prov, "")).rstrip("/")
-    if not base:
-        raise AIProviderError(400, f"Endpoint URL is required for provider '{provider}'.")
+    prov, base, model_name = resolve_configuration(provider, endpoint_url, model_name)
 
     if prov == "gemini":
-        url = f"{base}/models/{model_name}:generateContent?key={api_key}"
+        url = f"{base}/models/{urllib.parse.quote(model_name, safe='')}:generateContent"
         resp = _post_json(
             url,
-            headers={},
+            headers={"x-goog-api-key": api_key},
             payload={"contents": [{"parts": [{"text": prompt}]}]},
         )
         candidates = resp.get("candidates", [])
@@ -96,8 +130,11 @@ def _call_provider(provider: str, endpoint_url: str, model_name: str, api_key: s
 def test_connection(provider: str, endpoint_url: str, model_name: str, api_key: str) -> Dict[str, Any]:
     if not api_key:
         raise AIProviderError(400, "API key is required.")
+    provider, endpoint_url, model_name = resolve_configuration(provider, endpoint_url, model_name)
     reply = _call_provider(provider, endpoint_url, model_name, api_key, "Reply with OK.")
-    return {"connected": True, "provider": provider, "model": model_name, "sample_reply": redact_secrets(reply[:120])}
+    if not reply or not reply.strip():
+        raise AIProviderError(502, "AI provider returned an empty response.")
+    return {"connected": True, "provider": provider, "model": model_name, "sample_reply": redact_secrets(reply.replace(api_key, "[REDACTED]")[:120])}
 
 
 def analyze_build_error(
@@ -120,7 +157,7 @@ def analyze_build_error(
         '(array of {"file_path": string, "original_snippet": string, "fixed_snippet": string, "explanation": string}).\n\n'
         f"BUILD LOGS:\n{safe_logs}\n\nSOURCE CONTEXT:\n{files_context}"
     )
-    raw = _call_provider(provider, endpoint_url, model_name, api_key, prompt)
+    raw = _call_provider(provider, endpoint_url, model_name, api_key, prompt).replace(api_key, "[REDACTED]")
     cleaned = raw.strip()
     if cleaned.startswith("```"):
         cleaned = cleaned.split("\n", 1)[-1].rsplit("```", 1)[0].strip()

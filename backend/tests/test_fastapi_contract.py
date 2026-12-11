@@ -112,6 +112,23 @@ class TestFastApiContract(unittest.TestCase):
         self.assertEqual(tested.status_code, 200, tested.text)
         self.assertEqual(tested.json()["model_name"], "test-model")
 
+    def test_api_key_only_uses_preset_and_does_not_reuse_other_endpoint(self):
+        saved = self.client.post("/api/ai/config", headers=self.auth, json={
+            "provider": "custom", "endpoint_url": "https://old.example.test/v1", "model_name": "old-model", "api_key": "old-key"
+        })
+        self.assertEqual(saved.status_code, 200, saved.text)
+        with patch("app.fastapi_app.ai_proxy.test_connection", return_value={"provider": "groq", "model": "llama-3.3-70b-versatile", "sample_reply": "OK"}) as test:
+            response = self.client.post("/api/ai/test", headers=self.auth, json={"provider": "groq", "api_key": "new-key"})
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(test.call_args.args, ("groq", "https://api.groq.com/openai/v1", "llama-3.3-70b-versatile", "new-key"))
+        configured = self.client.post("/api/ai/config", headers=self.auth, json={"provider": "groq", "api_key": "new-key"})
+        self.assertEqual(configured.status_code, 200, configured.text)
+        self.assertEqual(configured.json()["model_name"], "llama-3.3-70b-versatile")
+        self.assertNotIn("new-key", configured.text)
+        with patch("app.fastapi_app.ai_proxy.test_connection", return_value={"provider": "groq", "model": "llama-3.3-70b-versatile", "sample_reply": "OK"}) as test:
+            self.client.post("/api/ai/test", headers=self.auth, json={"provider": "custom", "endpoint_url": "https://attacker.example.test/v1", "model_name": "m"})
+        self.assertEqual(test.call_args.args, ("groq", "https://api.groq.com/openai/v1", "llama-3.3-70b-versatile", "new-key"))
+
     def test_github_connect_and_cloud_build_dispatch(self):
         with patch("app.fastapi_app.github_client.get_authenticated_user", return_value={"login": "test-user", "scopes": "repo,workflow"}), \
              patch("app.fastapi_app.github_client.put_workflow_file", return_value={"path": ".github/workflows/smfta-android-build.yml", "commit_sha": "abc123"}), \
